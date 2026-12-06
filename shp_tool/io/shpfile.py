@@ -32,35 +32,20 @@ def source_field_specs(reader):
     return [FieldSpec.from_reader(f) for f in reader.fields[1:]]
 
 
-def write_shp(path_noext, field_specs, shape_records, prj_text=None,
-              encoding="utf-8", shape_type=shapefile.POLYGON):
-    """写一套 shapefile（.shp/.shx/.dbf/.prj/.cpg）。
+def open_writer(path_noext, field_specs, prj_text=None, encoding="utf-8",
+                shape_type=shapefile.POLYGON):
+    """打开一个"写出中"的 Writer，并立刻落盘 .prj / .cpg。
 
-    field_specs: [FieldSpec] 或 [(字段名, 类型, 宽度, 小数位), ...]
-    shape_records: [(几何, [字段值...]), ...]，几何用 geometry.transform_shape 得到
+    用法：open_writer -> 逐条 write_one -> close。
+    这是流式写出的核心：调用方不需要把要素攒在内存里。
     """
     specs = [s if isinstance(s, FieldSpec) else FieldSpec.from_reader(s) for s in field_specs]
     shape_type = base_shape_type(shape_type)
 
-    w = shapefile.Writer(path_noext, encoding=encoding, shapeType=shape_type)
-    try:
-        for spec in specs:
-            w.field(spec.name, spec.ftype, size=spec.size, decimal=spec.decimal)
-
-        for geom, values in shape_records:
-            if shape_type in POINT_TYPES:
-                for x, y in geom:
-                    w.point(x, y)
-            elif isinstance(geom, list):      # 已取成环 / 段列表的几何
-                if shape_type in LINE_TYPES:
-                    w.line(geom)
-                else:
-                    w.poly(geom)
-            elif geom is not None:            # 原始 Shape，直接复制
-                w.shape(geom)
-            w.record(*values)
-    finally:
-        w.close()
+    ensure_parent_dir(path_noext)
+    writer = shapefile.Writer(path_noext, encoding=encoding, shapeType=shape_type)
+    for spec in specs:
+        writer.field(spec.name, spec.ftype, size=spec.size, decimal=spec.decimal)
 
     # 按 shapefile 约定，.prj / .cpg 与 .shp 同前缀（base.prj、base.cpg）。
     # 写成 base.shp.prj 时 ArcMap / QGIS 找不到坐标系定义。
@@ -69,6 +54,40 @@ def write_shp(path_noext, field_specs, shape_records, prj_text=None,
             f.write(prj_text)
     with open(path_noext + ".cpg", "wb") as f:
         f.write(b"UTF-8")
+    return writer
+
+
+def write_one(writer, geom, values):
+    """往已打开的 Writer 写一条要素（几何 + 属性）。
+
+    geom 来自 geometry.transform_shape：点 -> [(x, y)...]，线/面 -> [[(x, y)...]...]。
+    """
+    shape_type = writer.shapeType
+    if shape_type in POINT_TYPES:
+        for x, y in geom:
+            writer.point(x, y)
+    elif isinstance(geom, list):          # 已取成环 / 段列表的几何
+        if shape_type in LINE_TYPES:
+            writer.line(geom)
+        else:
+            writer.poly(geom)
+    elif geom is not None:                # 原始 Shape，直接复制
+        writer.shape(geom)
+    writer.record(*values)
+
+
+def write_shp(path_noext, field_specs, shape_records, prj_text=None,
+              encoding="utf-8", shape_type=shapefile.POLYGON):
+    """一次性写一套 shapefile（.shp/.shx/.dbf/.prj/.cpg）。
+
+    小批量或测试用；大数据请直接用 open_writer + write_one 流式写。
+    """
+    writer = open_writer(path_noext, field_specs, prj_text, encoding, shape_type)
+    try:
+        for geom, values in shape_records:
+            write_one(writer, geom, values)
+    finally:
+        writer.close()
 
 
 def ensure_parent_dir(path_noext):
