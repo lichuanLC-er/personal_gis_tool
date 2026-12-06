@@ -1,0 +1,37 @@
+# 文本文件统一用 LF 入库，避免 Windows/macOS/Linux 换行来回改
+* text=auto eol=lf
+
+# 源码与文档按文本处理
+*.py    text
+*.md    text
+*.txt   text
+*.json  text
+*.toml  text
+*.cfg   text
+*.yml   text
+*.yaml  text
+*.ps1   text
+*.sh    text
+
+# Shapefile：几何/索引/属性表是二进制，.prj/.cpg 是文本
+*.shp   binary
+*.shx   binary
+*.dbf   binary
+*.sbn   binary
+*.sbx   binary
+*.prj   text
+*.cpg   text
+
+# 压缩包、Office、图片
+*.zip   binary
+*.7z    binary
+*.gz    binary
+*.xlsx  binary
+*.xls   binary
+*.docx  binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+
+# 锁文件不参与合并
+*.lock  -merge

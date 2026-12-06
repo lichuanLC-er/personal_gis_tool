@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shp-tool"
+version = "0.3.0"
+description = "不依赖 ArcGIS 的 Shapefile 挂接 / 投影 / 拆分工具"
+readme = { file = "使用说明.md", content-type = "text/markdown" }
+requires-python = ">=3.10"
+keywords = ["gis", "shapefile", "pyshp", "pyproj", "attribute-join", "reproject"]
+dependencies = [
+    "pyshp>=3.1.9",
+    "pyproj>=3.8.0",
+    "openpyxl>=3.1.5",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "python-multipart>=0.0.9",
+]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+shp-tool = "shp_tool.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["shp_tool*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
