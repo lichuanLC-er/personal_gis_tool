@@ -1,152 +1,118 @@
 # personal_gis_tool
-个人想法的工具，因为arcgis太特么难用了有感而发（。）
 
-## 一、定位
+不依赖 ArcGIS 的 Shapefile 处理小工具：把 Excel / CSV 按“键”挂接到边界 shp，可选重投影、按类别拆分，输出标准 shp 五件套。纯 Python 实现（pyshp + pyproj），另附一个 FastAPI 上传接口。
 
-把 `shp_join_tool.py` 里已经拆出来的独立函数（读表 / 挂接 / 重投影 / 拆分）包一层 Web 服务，用户在浏览器上传 shp 压缩包和结果表、填参数，后台跑完返回打包好的 shapefile zip。**核心算法不变，只是把命令行配置换成网页表单 + HTTP 接口。**
+> 为什么不用 ArcGIS：属性挂接（Add Join）在桌面版里点几下就能做，但批量、可复现、可脚本化很难受。这个工具把“读表 → 挂接 → 投影 → 拆分”固化成一条流水线。
 
-当前工具能力：
+## 能力
 
-- 属性挂接（按键匹配，非空间连接）
-- 单步重投影（pyproj）
-- 按类别字段拆分
-- 输出标准 shp 五件套（.shp/.shx/.dbf/.prj/.cpg）
+- **属性挂接**：按键匹配（不是空间连接），支持 `.xlsx` / `.csv`
+- **可选重投影**：pyproj，EPSG → EPSG，可复用现成 ESRI 格式 `.prj` 模板
+- **按输出字段拆分**：一次产出多个 shp
+- **标准输出**：`.shp/.shx/.dbf/.prj/.cpg` 五件套，`.prj` / `.cpg` 与 `.shp` 同前缀，ArcMap / QGIS 直接识别坐标系
+- **未匹配要素默认保留**（几何保留、挂接字段留空），成图不缺块；可改 `keep_unmatched=False` 恢复丢弃
+- **保留字段沿用源字段规格**：数值列不会退化成文本，也不会被截断
+- **点 / 线 / 面自动识别**，Z / M 值降级为 2D
+- **中文友好**：输出 UTF-8 + `.cpg`，控制台强制 UTF-8，JSON / CSV 带 BOM 也能读
 
-## 二、总体架构
+## 安装
+
+要求 Python ≥ 3.10。
+
+```powershell
+python -m pip install -r requirements.txt        # 命令行工具：pyshp / pyproj / openpyxl
+python -m pip install -r requirements-web.txt    # 另加 FastAPI + uvicorn
+python -m pip install -r requirements-dev.txt    # 另加 pytest / httpx（跑测试用）
+```
+
+## 用法
+
+### 1. 命令行
+
+```powershell
+python -m shp_tool demo                  # 跑内置示例（济南 161 乡镇四象限）
+python -m shp_tool run my_config.json    # 按 JSON 配置文件跑
+python -m shp_tool --help
+```
+
+内置示例的数据路径在 `shp_tool/config.py` 的 `DEMO_CONFIG` 里，换成自己的即可。
+
+### 2. Web 服务（在项目根目录执行）
+
+```powershell
+python -m uvicorn shp_tool.api.app:app --reload --port 8000
+```
+
+打开 <http://127.0.0.1:8000/docs> 上传：shp 打包成 zip（含 `.shp/.shx/.dbf`，`.prj/.cpg` 可选），结果表另传。不传结果表时按“只投影 / 只拆分”处理，返回打包好的 zip。
+
+### 3. 单场景示例
+
+| 脚本 | 场景 | 调用 |
+|---|---|---|
+| `examples/example1_纯挂接不投影不拆分.py` | 只把表挂到边界 | `join_boundary` |
+| `examples/example2_挂接并重投影.py` | 挂接后换坐标系 | `join_boundary` |
+| `examples/example3_挂接并按类别拆分.py` | 挂接后拆成多个 shp | `join_boundary` |
+| `examples/example4_只重投影不挂表.py` | 已有图层换坐标系 | `reproject_shp` |
+| `examples/example5_只按字段拆分不挂表.py` | 已有图层按字段拆开 | `split_shp_by_field` |
+
+## 目录结构
 
 ```
-浏览器前端                FastAPI 后端                  核心模块（现有脚本）
-┌────────────┐  上传 zip+表   ┌──────────────────┐  调用  ┌──────────────────┐
-│ 表单 / 预览 │ ────────────▶ │ 校验→解压→组装cfg │ ────▶ │ read_table        │
-│ 结果下载    │ ◀──────────── │ 跑流程→打包 zip   │ ◀──── │ join_boundary     │
-└────────────┘  下载 zip     └──────────────────┘       │ reproject_shp     │
-                             │ 临时目录 + 定时清理        │ split_shp_by_field│
-                             └──────────────────┘          └──────────────────┘
+shp_tool/                工具本体（分层）
+├─ io/tabular.py         读 xlsx / csv
+├─ io/shpfile.py         shp 读写、prj/cpg 命名、字段规格
+├─ geometry.py           取 2D 顶点 + 坐标变换
+├─ models.py             JobConfig / FieldSpec / JoinReport
+├─ pipeline.py           挂接 → 投影 → 拆分（不依赖 HTTP）
+├─ config.py             DEMO_CONFIG + JSON 配置读写
+├─ cli.py                命令行入口（python -m shp_tool）
+└─ api/                  FastAPI 外壳（app.py / storage.py）
+tests/                   30 项测试，全部用合成数据，不依赖本机路径
+examples/                5 个场景示例
+shp_join_tool.py         旧入口兼容层
+webapp/app.py            旧 Web 入口兼容层
+输出示例/                济南 161 乡镇跑出来的样例
 ```
 
-分层原则：
+依赖方向是单向的：`api / cli → pipeline → models / io / geometry → errors`。
 
-- **核心层**：纯 Python 函数，输入路径/配置字典，输出 shp 路径和统计信息，不碰 HTTP；
-- **服务层**：FastAPI 负责收文件、落临时目录、组装配置、回收结果；
-- **展示层**：单页 HTML，上传组件 + 参数表单 + 匹配报告 + 下载按钮。
+## 配置项（`JobConfig`）
 
-## 三、接口设计（建议）
+| 字段 | 含义 |
+|---|---|
+| `src_shp` | 边界 shp 路径（必填） |
+| `out_path` | 输出主表路径，不含扩展名（必填） |
+| `table_path` | 结果表路径；不给就只做投影 / 拆分，不挂接 |
+| `table_key` / `shp_key` | 两边的连接键列名 / 字段名（挂接时必填） |
+| `sheet` | xlsx 工作表名（可选） |
+| `keep_src_fields` | 保留的原边界字段；不填且无新增字段时保留全部 |
+| `add_fields` | `[(输出名, 表格列名, 类型, 宽度, 小数位), ...]` |
+| `source_epsg` / `target_epsg` | 源 / 目标坐标系列 EPSG；不给 `target_epsg` 则不投影 |
+| `prj_template` | 现成 ESRI 格式 prj 模板（可选） |
+| `split_field` / `split_dir` | 按哪个输出字段拆分、拆到哪 |
+| `encoding` | 源 dbf 编码：`utf-8` / `gbk` |
+| `keep_unmatched` | 未匹配要素是否保留，默认 `True` |
 
-### 1. 同步接口：小数据量（乡镇/区县级，几千要素以内）
+返回的 `JoinReport` 含 `records`、`matched`、`unmatched`、`unmatched_keys`、`unused_table_keys`、`split_counts`。
 
-`POST /api/process`
+## 测试
 
-**请求（multipart/form-data）**
+```powershell
+python -m pytest
+```
 
-| 字段          | 类型       | 说明                                                        |
-| ------------- | ---------- | ----------------------------------------------------------- |
-| `shp_zip`     | 文件       | shapefile 压缩包，内含同前缀 .shp/.shx/.dbf，.prj/.cpg 可选 |
-| `table_file`  | 文件，可选 | .xlsx / .csv；不挂表时不传                                  |
-| `shp_key`     | 文本       | 边界 shp 连接键字段                                         |
-| `table_key`   | 文本，可选 | 表格连接键列                                                |
-| `sheet`       | 文本，可选 | xlsx 工作表名                                               |
-| `keep_fields` | JSON 数组  | 保留的原边界字段                                            |
-| `field_map`   | JSON 数组  | `[输出字段名, 表格列名, 类型, 宽度, 小数位]`                |
-| `source_epsg` | 整数，可选 | 源坐标系 EPSG                                               |
-| `target_epsg` | 整数，可选 | 目标坐标系 EPSG；空 = 不投影                                |
-| `split_field` | 文本，可选 | 拆分字段；空 = 不拆分                                       |
-| `encoding`    | 文本       | `utf-8` / `gbk`，默认 utf-8                                 |
+30 项测试覆盖挂接、未匹配保留、字段规格、prj/cpg 命名、投影、拆分、配置校验、Web 接口和 BOM 兼容；全部使用临时生成的合成数据，不需要本机任何路径。
 
-**响应**
+## 已知限制
 
-- 成功：`application/zip`，内含主表 shp 五件套（拆分时含子目录）；
-- 响应头带 `X-Matched`、`X-Unmatched`、`X-Records` 统计；
-- 失败：JSON 错误 `{ "code": "...", "message": "..." }`。
+- 只做**属性挂接**，不做空间连接（点落面内、面相交等）
+- 跨基准面变换（如 Krasovsky → WGS84）默认不挂基准面格网，精度要求高时请用 ArcGIS / QGIS 的自带变换
+- Z / M 值会被丢弃，输出统一为 2D
+- DBF 字段名建议 ASCII 且 ≤ 10 字节，中文字段名会占用更多字节
+- Web 接口是同步的，几万要素以上建议在命令行跑
 
-### 2. 异步接口：大数据量（如全省 8 万+ 村面）
+## 许可
 
-- `POST /api/jobs` 创建任务，返回 `job_id`；
-- `GET /api/jobs/{job_id}` 查询状态（`queued / running / done / failed`）、匹配报告、结果下载链接；
-- 后台用任务队列（轻量可用 FastAPI BackgroundTasks；正式上量用 Celery + Redis / RQ）。
+代码使用 MIT 许可，见 [LICENSE](LICENSE)。
 
-### 3. 辅助接口
-
-- `GET /api/crs`：列出常用 EPSG 对照表（4326 / 32650 / 32651 等）；
-- `POST /api/inspect`：上传 shp，返回字段名、要素数、几何类型、坐标系，供前端自动填表单。
-
-## 四、服务端处理流程
-
-1. **落临时目录**：按任务 ID 建 `tmp/<job_id>/`，上传文件先存这里；
-2. **解压 shp zip**：遍历压缩包，忽略目录层级，按扩展名归位；校验 .shp/.shx/.dbf 三件套齐全；
-3. **读表**：xlsx 用 openpyxl，csv 按探测编码；
-4. **组装 cfg**：把表单字段映射成现有 `join_boundary(cfg)` 的字典结构；
-5. **跑核心流程**：挂接 → 可选投影 → 可选拆分；
-6. **打包**：主表 + 拆分子目录统一打成 zip；
-7. **回收**：响应结束后用 BackgroundTasks 删除临时目录；定时任务兜底清理超期目录。
-
-## 五、必须处理的工程细节
-
-| 问题         | 处理方式                                                     |
-| ------------ | ------------------------------------------------------------ |
-| shp 必须成套 | 解压后校验 .shp/.shx/.dbf 存在，缺件直接报错提示             |
-| 中文编码     | dbf/csv 先用 chardet 探测；输出统一 UTF-8 + `.cpg`           |
-| 字段名长度   | DBF 字段名限 10 字符且建议 ASCII；前端校验，超长自动截断或报错 |
-| 字段宽度     | 中文按 3 字节预留宽度，防止截断（现有脚本已按此约定）        |
-| 连接键类型   | 代码按文本读，前导零不丢失；两边都 `strip()`                 |
-| 几何类型     | 读取 `reader.shapeType`，点/线/面分别走对应写出分支（已支持点/线/面） |
-| 坐标系缺失   | 源 EPSG 不传时读 `.prj`；`.prj` 也没有则要求前端手填         |
-| 文件大小     | 限制上传包大小（如 100MB）、要素数上限，超时中断             |
-| 匹配报告     | 返回匹配数、未匹配键清单（前 20 个），前端表格展示           |
-| 安全         | 解压防路径穿越（禁止 `../`）；文件名做白名单清洗；临时目录隔离 |
-| 基准面变换   | 跨基准面高精度变换提示用户结果为近似值；WGS84 内部投影可直接用 |
-
-## 六、前端页面要素
-
-- 两个上传卡片：边界 shp zip（必选）、结果表（可选）；
-- 连接键下拉（调 `/api/inspect` 回填 shp 字段、表字段）；
-- 字段映射表：行内加列，选表格列 → 起输出字段名 → 选类型/宽度；
-- 坐标系下拉：源/目标 EPSG；
-- 拆分字段下拉（可选）；
-- 结果区：匹配率进度条、未匹配清单表、下载 zip 按钮；
-- 可选 P2 能力：Leaflet 预览（结果转 GeoJSON 叠加底图）。
-
-## 七、部署方案
-
-**本地起步**：`uvicorn webapp.app:app --reload`，单机够用。
-
-**正式部署**：
-
-- 后端：gunicorn + uvicorn worker；
-- 队列：Celery + Redis（大数据任务异步化）；
-- 存储：临时文件本地磁盘 + 定时清理；结果包可放对象存储；
-- 容器：Docker 打包，基础镜像含 pyproj/gdal 依赖（pyshp 本身不依赖 GDAL）；
-- 反向代理：Nginx 处理上传大小、超时、静态页。
-
-## 八、分期路线
-
-**P1（最小可用）**
-
-- 同步接口：挂接 + 投影 + 拆分，shp zip 进、结果 zip 出；
-- 表单回填字段、匹配报告；
-- 临时目录自动清理。
-
-**P2（增强）**
-
-- 异步任务 + 状态查询；
-- `/api/inspect` 自动回填；
-- GeoJSON 预览；
-- 编码自动探测、字段名校验前端化。
-
-**P3（扩展能力）**
-
-- 空间连接（点落面内 / 面相交）；
-- 属性筛选、按指标分级配色；
-- 常用投影带选择、批量任务、历史记录。
-
-## 九、现有代码到 Web 的改造点清单
-
-1. ✅ `join_boundary` 已改为返回结构化报告（匹配数、未匹配键清单、表中未用到的键、拆分计数），`print` 只做日志；
-2. ✅ 核心函数路径参数化，不写死 `D:\` 盘符；
-3. ✅ "收集输出文件清单"已抽成 `_collect_files` / `_zip_dir`，打包 zip 复用；
-4. ✅ 增加输入校验层（缺件、空表、键不存在、EPSG 非法、encoding 非法、缺 table_key）；
-5. ✅ 不挂表也能跑：不传 `table_file` 时按"只投影 / 只拆分"处理，不再 KeyError；
-6. ✅ 输出 `.prj` / `.cpg` 改为标准命名（`base.prj`、`base.cpg`），读入兼容旧命名；
-7. ✅ 未匹配的边界要素默认保留（`keep_unmatched`），修复成图缺块；
-8. ⬜ 前端单页（上传组件 + 字段映射表 + 预览）尚未实现，目前用 `/docs` 的 Swagger 页面上传；
-9. ⬜ `/api/inspect`、`/api/crs`、JSON `{code, message}` 错误体、异步任务队列仍待做；
-10. 脚手架见 `webapp/app.py`，依赖见 `webapp/requirements.txt`。
+`输出示例/` 与 `examples/` 中的数据仅用于演示。涉及中国行政区划边界的数据在公开传播前，请自行确认地图数据合规要求。
